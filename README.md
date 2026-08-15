@@ -26,17 +26,19 @@ Built as part of a structured mentorship program with active guidance from Sales
 
 ## Key Engineering Highlights
 
+This project was built to demonstrate enterprise-grade software engineering practices inside the Salesforce ecosystem:
+
 - **Stateless functional rule engine** — the core evaluator in `DPDPRuleEngineService` is a pure function: it takes list collections, processes rules in memory, and returns results with no database mutation. This keeps it unit-testable and avoids CPU timeout exceptions.
-- **Governor limit optimization** — built with a strict bulkified pattern; queries and DML in `ComplianceAssessmentService` are aggregated outside loops, so the engine scales to thousands of concurrent contact evaluations without hitting Salesforce limits.
-- **In-memory scenario simulation** — `FixSimulatorService` lets a compliance officer simulate a fix (e.g. obtaining consent, deleting stale data) and preview the projected score in real time, without persisting changes to the master record.
-- **LLM layer decoupled from scoring** — compliance scoring is deterministic and handled entirely in Apex. Agentforce/LLMs are used *only* to explain already-computed results in plain language, never to compute them — this keeps the compliance output legally defensible.
-- **CI pipeline** — GitHub Actions runs static analysis via Apex PMD on every push to enforce Salesforce security and design conventions. *(Add a workflow badge/link here once the pipeline file is in the repo.)*
+- **Governor limit optimization** — built with a strict bulkified pattern; database queries and DML operations in `ComplianceAssessmentService` are explicitly aggregated outside of loops, so the engine scales to thousands of concurrent contact evaluations.
+- **In-memory scenario simulation** — `FixSimulatorService` is a projection engine that lets risk compliance officers simulate compliance fixes (e.g. obtaining consent, deleting stale data) and preview projected scores in real time, without persisting changes to the master record.
+- **LLM explanation layer decoupling** — instead of delegating deterministic scoring to non-deterministic AI models, scoring logic is strictly handled in Apex. Agentforce/LLMs are used *exclusively* as a reading/explanation layer over structured compliance results, ensuring legal reliability.
+- **Continuous Integration (CI/CD)** — backed by a GitHub Actions CI pipeline running static code analysis via Apex PMD, to ensure adherence to Salesforce security and design best practices. *(Add a workflow badge/link here once the pipeline file is committed, so this claim is verifiable at a glance.)*
 
 ---
 
 ## System Architecture
 
-### Process Flow
+### Process Flow Diagram
 
 ```mermaid
 flowchart TD
@@ -78,36 +80,42 @@ sequenceDiagram
 
 ## Technical Layer Overview
 
+The backend consists of four native layers:
+
 | Layer | Responsibility |
 |---|---|
-| **Presentation** | Lightning Web Components (LWC) and Agentforce Copilot provide dashboards and natural-language querying. |
-| **Service Orchestration** | Apex controllers and services (`force-app/main/default/classes/`) manage evaluation workflows, simulate remediation, and aggregate risk indices. |
-| **Core Rule Logic** | The deterministic, functional `DPDPRuleEngineService` evaluates records against individual DPDP regulations. |
-| **Database Persistence** | Custom Salesforce objects model compliance rules, per-contact results, audit records, and recommendations. |
+| **Presentation Layer** | Lightning Web Components (LWC) and Agentforce Copilot provide interactive dashboards and natural language querying capabilities. |
+| **Service Orchestration** | Apex controllers and service classes (`force-app/main/default/classes/`) manage evaluation workflows, simulate remediation scenarios, and aggregate risk indices. |
+| **Core Rule Logic** | The deterministic, functional `DPDPRuleEngineService` processes records against individual DPDP regulations. |
+| **Database Persistence** | Custom Salesforce Objects model the compliance rules, individual contact assessment results, audit records, and recommendation lists. |
 
 ---
 
 ## Compliance Rules & Scoring Methodology
 
-Every contact starts at a base score of `100`. Violations produce deterministic deductions by severity:
+Every contact begins with a base score of `100`. Compliance violations result in deterministic deductions based on severity:
 
 | Code | Rule | Severity | Deduction | Deterministic Check |
 |---|---|:---:|:---:|---|
-| `DPDP-001` | Consent Validation | Critical | 30 | `Consent_Status__c == 'Obtained'` |
-| `DPDP-002` | Data Retention | High | 20 | Contact age within `Max_Retention_Days__c` |
-| `DPDP-003` | Children's Privacy | High | 50 | Minor must have `Parental_Consent__c == 'Obtained'` |
+| `DPDP-001` | Consent Validation | Critical | 30 | Contact has `Consent_Status__c == 'Obtained'` |
+| `DPDP-002` | Data Retention | High | 20 | Contact age is within `Max_Retention_Days__c` limits |
+| `DPDP-003` | Children's Privacy | High | 50 | Minor contact must have `Parental_Consent__c == 'Obtained'` |
 
 ### Score Bands
+
 | Range | Status |
 |---|---|
 | 80 – 100 | Compliant |
 | 50 – 79 | At Risk |
 | 0 – 49 | Non-Compliant |
 
-### Seeded Test Personas
+### Seeded Mock Personas
+
+The project includes predefined scenario-based personas to validate rule boundaries:
+
 | Persona | Scenario |
 |---|---|
-| Aisha Mehta | Fully compliant — consent obtained, adult, recent data |
+| Aisha Mehta | Fully compliant (consent obtained, adult, recent data) |
 | Rahul Sharma | Missing active consent |
 | Karan Gupta | Minor with parental consent |
 | Arjun Rao | Minor without parental consent (fails children's privacy check) |
@@ -116,30 +124,30 @@ Every contact starts at a base score of `100`. Violations produce deterministic 
 
 ## Invocable Apex Action API (Agentforce)
 
-Exposed for Agentforce Copilot integration in [`AgentforceComplianceActions.cls`](force-app/main/default/classes/AgentforceComplianceActions.cls):
+To support integration with Agentforce Copilots, the backend exposes the following public `@InvocableMethod` endpoints in [`AgentforceComplianceActions.cls`](force-app/main/default/classes/AgentforceComplianceActions.cls):
 
-**`Run Compliance Assessment`**
-- Apex method: `runAssessment`
-- Input: `List<String> names` — names for the new assessment runs
-- Output: `List<String>` — generated assessment ID strings
-- Schedules and runs a compliance audit across the full contact database.
+### 1. Run Compliance Assessment
+- **Apex Method**: `runAssessment`
+- **Input**: `List<String> names` (names for the new assessment runs)
+- **Output**: `List<String>` (generated assessment ID strings)
+- **Description**: Programmatically schedules and runs a compliance audit across the entire contact database.
 
-**`Get Readiness Report`**
-- Apex method: `getReadinessReport`
-- Input: `List<String> ids` — assessment IDs
-- Output: `List<String>` — textual report summary
-- Returns score, level, and prioritized remediation actions for a given assessment.
+### 2. Get Readiness Report
+- **Apex Method**: `getReadinessReport`
+- **Input**: `List<String> ids` (assessment IDs)
+- **Output**: `List<String>` (textual report summary)
+- **Description**: Pulls the score, level, and prioritized remediation actions for a specific assessment.
 
 ---
 
 ## Agentforce & LLM Orchestration
 
-Agentforce runs as a read-only explainer layer, kept deliberately out of the scoring path:
+Agentforce is configured as a read-only explainer layer to keep AI actions secure:
 
-1. **Query** — a user asks, for example, why a given contact is non-compliant.
-2. **Retrieval** — Agentforce calls `getReadinessReport`, which queries the persisted `Compliance_Result__c` records for the latest assessment.
-3. **Explanation** — the LLM converts the structured, already-computed results into a plain-language explanation for the compliance officer.
-4. **Audit** — every query/response cycle is written to the immutable `Compliance_Audit__c` object for regulatory traceability.
+1. **Query Handling** — when a user asks, for example, *"Why is Arjun Rao non-compliant?"*, Agentforce calls the `getReadinessReport` invocable action.
+2. **Context Retrieval** — the method queries the database for persisted `Compliance_Result__c` records associated with the latest assessment.
+3. **Response Generation** — the LLM consumes the structured results and explains the deterministic findings to the compliance officer in plain language.
+4. **Audit Logs** — every LLM query and response cycle is written to the immutable `Compliance_Audit__c` custom object for regulatory auditability.
 
 ---
 
@@ -147,27 +155,27 @@ Agentforce runs as a read-only explainer layer, kept deliberately out of the sco
 
 | Object | API Name | Purpose |
 |---|---|---|
-| Contact | `Contact` | Standard object extended with `Consent_Status__c`, `Is_Minor__c`, `Parental_Consent__c`. |
-| Compliance Assessment | `Compliance_Assessment__c` | Header record: run timestamp, overall risk score, compliance status. |
-| Compliance Rule | `Compliance_Rule__c` | Rule metadata: severity, type, max retention limit. |
-| Compliance Result | `Compliance_Result__c` | Junction object: pass/fail, deduction, and reason, per contact. |
-| Compliance Recommendation | `Compliance_Recommendation__c` | Prioritized remediation steps with projected score improvement and effort estimate. |
-| Compliance Audit | `Compliance_Audit__c` | Immutable log of assessment runs, query trails, and simulations. |
+| Contact | `Contact` | Standard object extended with custom fields: `Consent_Status__c`, `Is_Minor__c`, `Parental_Consent__c`. |
+| Compliance Assessment | `Compliance_Assessment__c` | Header record tracking run timestamp, overall risk score, and compliance status. |
+| Compliance Rule | `Compliance_Rule__c` | Metadata configuration storing rule severity, type, and max data retention limit. |
+| Compliance Result | `Compliance_Result__c` | Junction object mapping assessment status (Pass/Fail), severity deduction, and reason to a Contact. |
+| Compliance Recommendation | `Compliance_Recommendation__c` | Prioritized remediation steps mapping projected score improvements and estimated effort. |
+| Compliance Audit | `Compliance_Audit__c` | Immutable logging system storing assessment execution runs, query trails, and simulations. |
 
 ---
 
 ## Quality Assurance & Test Coverage
 
-Apex unit tests target 90%+ coverage across core classes:
+The project is protected by a comprehensive Apex unit test suite targeting 90%+ code coverage across all core classes:
 
-- [`DPDPRuleEngineServiceTest.cls`](force-app/main/default/classes/DPDPRuleEngineServiceTest.cls) — rule engine correctness; edge cases for minors, consent status, date math.
-- [`RiskScoringServiceTest.cls`](force-app/main/default/classes/RiskScoringServiceTest.cls) — score band boundaries.
-- [`BlastRadiusServiceTest.cls`](force-app/main/default/classes/BlastRadiusServiceTest.cls) — database-wide contact vulnerability ratios.
-- [`FixSimulatorServiceTest.cls`](force-app/main/default/classes/FixSimulatorServiceTest.cls) — transactional integrity of the simulator.
-- [`ReadinessAdvisorServiceTest.cls`](force-app/main/default/classes/ReadinessAdvisorServiceTest.cls) — prioritized recommendation output.
-- [`ComplianceAssessmentServiceTest.cls`](force-app/main/default/classes/ComplianceAssessmentServiceTest.cls) — bulk operations stay within governor limits.
+- [`DPDPRuleEngineServiceTest.cls`](force-app/main/default/classes/DPDPRuleEngineServiceTest.cls) — validates the functional rule engine and checks edge cases for minors, consent status, and date math.
+- [`RiskScoringServiceTest.cls`](force-app/main/default/classes/RiskScoringServiceTest.cls) — asserts score bands and validation logic boundaries.
+- [`BlastRadiusServiceTest.cls`](force-app/main/default/classes/BlastRadiusServiceTest.cls) — validates database-wide contact vulnerability ratios.
+- [`FixSimulatorServiceTest.cls`](force-app/main/default/classes/FixSimulatorServiceTest.cls) — tests the transactional integrity of the simulator.
+- [`ReadinessAdvisorServiceTest.cls`](force-app/main/default/classes/ReadinessAdvisorServiceTest.cls) — validates prioritized recommendation outputs.
+- [`ComplianceAssessmentServiceTest.cls`](force-app/main/default/classes/ComplianceAssessmentServiceTest.cls) — ensures bulk operations perform within standard governor limits.
 
-> Run `sf apex run test --target-org <your-org> --code-coverage --result-format human` and paste the actual coverage percentage here once verified.
+> Run `sf apex run test --target-org <your-org> --code-coverage --result-format human` and record the actual coverage percentage here once verified, so the 90%+ figure is backed by a reproducible source.
 
 ---
 
@@ -177,7 +185,7 @@ Apex unit tests target 90%+ coverage across core classes:
 - Salesforce CLI (`sf` or `sfdx`) installed locally
 - An active Salesforce Developer Org, Scratch Org, or Sandbox
 
-### Steps
+### Step-by-Step Installation
 
 **1. Clone the repository**
 ```bash
@@ -195,7 +203,7 @@ sf org login web -a complylens-org
 sf project deploy start --target-org complylens-org
 ```
 
-**4. Run the automated test suite**
+**4. Execute the automated test suite**
 ```bash
 sf apex run test --target-org complylens-org --wait 10
 ```
@@ -204,12 +212,12 @@ sf apex run test --target-org complylens-org --wait 10
 
 ## Security & FLS Compliance
 
-- **CRUD/FLS enforcement** — Apex operations respect the running user's Field-Level Security and object CRUD permissions.
-- **Data isolation** — service classes use `with sharing` to respect sharing rules and prevent cross-tenant data access.
-- **Safe simulation** — all simulation services are isolated by design, so compliance officers can forecast fixes without mutating real contact data.
+- **Enforced CRUD/FLS** — Apex operations respect the running user's Field-Level Security and Object CRUD permissions.
+- **Data Isolation** — service classes utilize the `with sharing` keyword to respect sharing rules and prevent unauthorized cross-tenant data access.
+- **Mock Verification** — all simulation services are design-isolated, meaning compliance officers can forecast fixes without mutating real contact data.
 
 ---
 
 ## Author
-**Vedant Vishwanath Honnangi** — built as part of the Salesforce Compass 2.0 Cohort.
+**Vedant Vishwanath Honnangi** — Salesforce Compass 2.0 Cohort
 [GitHub](https://github.com/VedantVH)
